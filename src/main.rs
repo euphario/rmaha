@@ -33,7 +33,7 @@ struct Cli {
     #[arg(long, env = "AHA_PAT")]
     pat: Option<String>,
 
-    /// Default Aha! product/workspace prefix (e.g. PROD). Overrides AHA_PRODUCT from .env.
+    /// Aha! product/workspace prefix(es). Comma-separated for multiple (e.g. "COREBIP,TMUIM").
     #[arg(long, env = "AHA_PRODUCT")]
     product: Option<String>,
 
@@ -123,31 +123,40 @@ async fn main() -> anyhow::Result<()> {
 
     // Handle sync subcommands — no MCP server needed
     if let Some(Command::Sync { action }) = cli.command {
-        let product = cli
+        let product_str = cli
             .product
             .or_else(|| std::env::var("AHA_PRODUCT").ok())
             .ok_or_else(|| anyhow::anyhow!("AHA_PRODUCT not set"))?;
+        let products: Vec<&str> = product_str.split(',').map(|s| s.trim()).collect();
 
         let ds = DataStore::open(&ds_path)?;
 
         match action {
             SyncAction::Full => {
                 let client = AhaClient::new(&url, &pat)?;
-                eprintln!("Starting full sync for {product}...");
-                let stats = ds.sync_full(&client, &product).await?;
-                eprintln!(
-                    "Done: {} fetched, {} new, {} updated",
-                    stats.fetched, stats.new, stats.updated
-                );
+                let mut total = crate::datastore::SyncStats { fetched: 0, new: 0, updated: 0 };
+                for product in &products {
+                    eprintln!("Full sync for {product}...");
+                    let stats = ds.sync_full(&client, product).await?;
+                    eprintln!("  {} fetched, {} new, {} updated", stats.fetched, stats.new, stats.updated);
+                    total.fetched += stats.fetched;
+                    total.new += stats.new;
+                    total.updated += stats.updated;
+                }
+                eprintln!("Total: {} fetched, {} new, {} updated", total.fetched, total.new, total.updated);
             }
             SyncAction::Incremental => {
                 let client = AhaClient::new(&url, &pat)?;
-                eprintln!("Starting incremental sync for {product}...");
-                let stats = ds.sync_incremental(&client, &product).await?;
-                eprintln!(
-                    "Done: {} fetched, {} new, {} updated",
-                    stats.fetched, stats.new, stats.updated
-                );
+                let mut total = crate::datastore::SyncStats { fetched: 0, new: 0, updated: 0 };
+                for product in &products {
+                    eprintln!("Incremental sync for {product}...");
+                    let stats = ds.sync_incremental(&client, product).await?;
+                    eprintln!("  {} fetched, {} new, {} updated", stats.fetched, stats.new, stats.updated);
+                    total.fetched += stats.fetched;
+                    total.new += stats.new;
+                    total.updated += stats.updated;
+                }
+                eprintln!("Total: {} fetched, {} new, {} updated", total.fetched, total.new, total.updated);
             }
             SyncAction::Prune { days } => {
                 let count = ds.prune(days)?;
